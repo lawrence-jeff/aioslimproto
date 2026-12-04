@@ -155,6 +155,18 @@ def parse_args(raw_values: list[SlimCLIScalar]) -> tuple[ArgsType, KwargsType]:
     return (args, kwargs)
 
 
+def _reported_volume(player: SlimClient) -> int:
+    """
+    Return the volume a client is told: negative while the player is muted, as LMS does.
+
+    A client such as JiveLite decides from the sign whether its next mute press mutes or
+    unmutes.
+
+    :param player: The player to report the volume of.
+    """
+    return -player.volume_level if player.muted else player.volume_level
+
+
 class SlimProtoCLI:
     """Basic implementation of CLI control for SlimProto players."""
 
@@ -942,10 +954,15 @@ class SlimProtoCLI:
             "player_is_upgrading": 0,
             "power": int(player.powered),
             "signalstrength": 0,
-            # Only send waitingToPlay during buffering (as 1: the client treats 0 as true)
+            # Only send waitingToPlay while nothing is playing yet (as 1: the client treats 0
+            # as true). When the next track of a gapless handoff is requested the state is
+            # buffering, but the current track keeps playing out of the player's buffer, and
+            # a client that sees the flag stops moving its progress bar until the next track
+            # starts.
             **(
                 {"waitingToPlay": 1}
                 if player.state in (PlayerState.BUFFERING, PlayerState.BUFFER_READY)
+                and (player.awaiting_stream_start or not player.current_media)
                 else {}
             ),
         }
@@ -969,7 +986,7 @@ class SlimProtoCLI:
             ),
             "sync_master": "",
             "sync_slaves": "",
-            "mixer volume": player.volume_level,
+            "mixer volume": _reported_volume(player),
             "player_ip": player.device_address,
             **({"playlist_cur_index": 0} if playlist_items else {}),
             "playlist_tracks": len(playlist_items),
@@ -1118,11 +1135,21 @@ class SlimProtoCLI:
         if not player:
             return None
         # <playerid> mixer volume <0 .. 100|-100 .. +100|?>
+        if subcommand == "volume" and arg == "?":
+            return str(_reported_volume(player))
+        if subcommand == "volume" and player.muted:
+            # like LMS: a muted player is unmuted by a volume change, and a relative change
+            # starts from zero (as it does with an IR remote)
+            await player.mute(muted=False)
+            if isinstance(arg, str) and "+" in arg:
+                await player.volume_set(min(100, int(arg.split("+")[1])))
+                return None
+            if isinstance(arg, int) and arg < 0:
+                await player.volume_set(0)
+                return None
         if subcommand == "volume" and isinstance(arg, int) and arg >= 0:
             await player.volume_set(arg)
             return None
-        if subcommand == "volume" and arg == "?":
-            return str(player.volume_level)
         if subcommand == "volume" and isinstance(arg, str) and "+" in arg:
             volume_level = min(100, player.volume_level + int(arg.split("+")[1]))
             await player.volume_set(volume_level)

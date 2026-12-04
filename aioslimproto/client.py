@@ -293,6 +293,11 @@ class SlimClient:
         return self._muted
 
     @property
+    def awaiting_stream_start(self) -> bool:
+        """Return whether a new stream was requested and has not started playing yet."""
+        return self._awaiting_stream_start
+
+    @property
     def state(self) -> PlayerState:
         """Return current state of player."""
         return self._state

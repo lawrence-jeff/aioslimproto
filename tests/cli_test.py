@@ -84,6 +84,7 @@ def dummy_player() -> SlimClient:
             volume_level=50,
             volume_set=AsyncMock(),
             muted=False,
+            awaiting_stream_start=False,
             mute=AsyncMock(),
             play=AsyncMock(),
             pause=AsyncMock(),
@@ -507,6 +508,94 @@ class TestMixerVolumeCommand:
 
         assert response == expected_response
         cast("Mock", dummy_player.volume_set).assert_called_once_with(25.5)
+
+
+class TestMutedPlayerVolume:
+    """A muted player reports a negative volume, and a volume change unmutes it."""
+
+    @staticmethod
+    def _cli(dummy_player: SlimClient) -> SlimProtoCLI:
+        server = cast(
+            "SlimServer",
+            SimpleNamespace(
+                logger=logging.getLogger(),
+                players=[dummy_player],
+                get_player=lambda player_id: (
+                    dummy_player if player_id == "a5:41:d2:cd:cd:05" else None
+                ),
+            ),
+        )
+        return SlimProtoCLI(server)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("muted", "expected"), [(False, 50), (True, -50)])
+    async def test_the_status_reports_a_muted_volume_negative(
+        self, dummy_player: SlimClient, *, muted: bool, expected: int
+    ) -> None:
+        """A client tells a mute from an unmute by the sign of the volume it holds."""
+        dummy_player.muted = muted  # type: ignore[misc]
+
+        status = await self._cli(dummy_player)._handle_status(  # noqa: SLF001
+            dummy_player.player_id, "-", 2
+        )
+
+        assert status["mixer volume"] == expected
+
+    @pytest.mark.asyncio
+    async def test_the_volume_query_of_a_muted_player_is_negative(
+        self, writer: Mock, dummy_player: SlimClient
+    ) -> None:
+        """`mixer volume ?` answers as the status does."""
+        dummy_player.muted = True  # type: ignore[misc]
+
+        response = await send_cli_command(
+            self._cli(dummy_player), writer, "a5:41:d2:cd:cd:05 mixer volume ?"
+        )
+
+        assert response == encode_response(
+            "a5:41:d2:cd:cd:05", "mixer", "volume", "-50"
+        )
+
+    @pytest.mark.asyncio
+    async def test_an_absolute_volume_unmutes_first(
+        self, writer: Mock, dummy_player: SlimClient
+    ) -> None:
+        """The unmute press of a client is a volume set to the level it held."""
+        dummy_player.muted = True  # type: ignore[misc]
+
+        await send_cli_command(
+            self._cli(dummy_player), writer, "a5:41:d2:cd:cd:05 mixer volume 50"
+        )
+
+        cast("Mock", dummy_player.mute).assert_awaited_once_with(muted=False)
+        cast("Mock", dummy_player.volume_set).assert_awaited_once_with(50)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("command", "expected"), [("+10", 10), ("-10", 0)])
+    async def test_a_relative_volume_of_a_muted_player_starts_from_zero(
+        self, writer: Mock, dummy_player: SlimClient, command: str, expected: int
+    ) -> None:
+        """LMS resets the volume to zero first, as an IR remote does."""
+        dummy_player.muted = True  # type: ignore[misc]
+
+        await send_cli_command(
+            self._cli(dummy_player), writer, f"a5:41:d2:cd:cd:05 mixer volume {command}"
+        )
+
+        cast("Mock", dummy_player.mute).assert_awaited_once_with(muted=False)
+        cast("Mock", dummy_player.volume_set).assert_awaited_once_with(expected)
+
+    @pytest.mark.asyncio
+    async def test_a_player_that_is_not_muted_keeps_its_mute_on_a_volume_change(
+        self, writer: Mock, dummy_player: SlimClient
+    ) -> None:
+        """Only a muted player is unmuted."""
+        await send_cli_command(
+            self._cli(dummy_player), writer, "a5:41:d2:cd:cd:05 mixer volume 75"
+        )
+
+        cast("Mock", dummy_player.mute).assert_not_awaited()
+        cast("Mock", dummy_player.volume_set).assert_awaited_once_with(75)
 
 
 class TestMixerMutingCommand:
@@ -1382,6 +1471,40 @@ class TestStatusShape:
         status = await self._status(dummy_server, dummy_player)
 
         assert status["mode"] == "play"
+        assert status["waitingToPlay"] == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", [PlayerState.BUFFERING, PlayerState.BUFFER_READY])
+    async def test_waiting_to_play_is_left_out_while_the_current_track_plays_out(
+        self,
+        dummy_server: SlimServer,
+        dummy_player: SlimClient,
+        state: PlayerState,
+    ) -> None:
+        """A gapless handoff buffers the next track while the current one plays."""
+        dummy_player.state = state
+        dummy_player.current_media = self._media(duration=265)  # type: ignore[misc]
+        dummy_player.awaiting_stream_start = False  # type: ignore[misc]
+
+        status = await self._status(dummy_server, dummy_player)
+
+        assert "waitingToPlay" not in status
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("state", [PlayerState.BUFFERING, PlayerState.BUFFER_READY])
+    async def test_waiting_to_play_is_sent_while_a_new_stream_is_awaited(
+        self,
+        dummy_server: SlimServer,
+        dummy_player: SlimClient,
+        state: PlayerState,
+    ) -> None:
+        """After a flush (a seek or a new track) nothing plays until it starts."""
+        dummy_player.state = state
+        dummy_player.current_media = self._media(duration=265)  # type: ignore[misc]
+        dummy_player.awaiting_stream_start = True  # type: ignore[misc]
+
+        status = await self._status(dummy_server, dummy_player)
+
         assert status["waitingToPlay"] == 1
 
     @pytest.mark.asyncio
