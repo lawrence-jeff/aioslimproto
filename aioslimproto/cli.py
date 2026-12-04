@@ -1136,14 +1136,8 @@ class SlimProtoCLI:
                 # after it reconnects: the player stays as it is
                 return None
             # like LMS: a muted player is unmuted by a volume change, and a relative change
-            # starts from zero (as it does with an IR remote)
+            # then applies to the level it held
             await player.mute(muted=False)
-            if isinstance(arg, str) and "+" in arg:
-                await player.volume_set(min(100, int(arg.split("+")[1])))
-                return None
-            if isinstance(arg, int) and arg < 0:
-                await player.volume_set(0)
-                return None
         if subcommand == "volume" and isinstance(arg, int) and arg >= 0:
             await player.volume_set(arg)
             return None

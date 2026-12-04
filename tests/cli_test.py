@@ -585,11 +585,11 @@ class TestMutedPlayerVolume:
         cast("Mock", dummy_player.volume_set).assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("command", "expected"), [("+10", 10), ("-10", 0)])
-    async def test_a_relative_volume_of_a_muted_player_starts_from_zero(
+    @pytest.mark.parametrize(("command", "expected"), [("+10", 60), ("-10", 40)])
+    async def test_a_relative_volume_of_a_muted_player_applies_to_the_level_it_held(
         self, writer: Mock, dummy_player: SlimClient, command: str, expected: int
     ) -> None:
-        """LMS resets the volume to zero first, as an IR remote does."""
+        """The player is unmuted, and the change is made to the level it returns to."""
         dummy_player.muted = True  # type: ignore[misc]
 
         await send_cli_command(
