@@ -1138,6 +1138,10 @@ class SlimProtoCLI:
         if subcommand == "volume" and arg == "?":
             return str(_reported_volume(player))
         if subcommand == "volume" and player.muted:
+            if isinstance(arg, int) and arg == -player.volume_level:
+                # a client repeating the negative volume it was told, as a Squeezebox Radio does
+                # after it reconnects: the player stays as it is
+                return None
             # like LMS: a muted player is unmuted by a volume change, and a relative change
             # starts from zero (as it does with an IR remote)
             await player.mute(muted=False)

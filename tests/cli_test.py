@@ -571,6 +571,20 @@ class TestMutedPlayerVolume:
         cast("Mock", dummy_player.volume_set).assert_awaited_once_with(50)
 
     @pytest.mark.asyncio
+    async def test_a_client_repeating_the_negative_volume_it_was_told_changes_nothing(
+        self, writer: Mock, dummy_player: SlimClient
+    ) -> None:
+        """A Squeezebox Radio sends the negative volume back when it reconnects."""
+        dummy_player.muted = True  # type: ignore[misc]
+
+        await send_cli_command(
+            self._cli(dummy_player), writer, "a5:41:d2:cd:cd:05 mixer volume -50"
+        )
+
+        cast("Mock", dummy_player.mute).assert_not_awaited()
+        cast("Mock", dummy_player.volume_set).assert_not_awaited()
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(("command", "expected"), [("+10", 10), ("-10", 0)])
     async def test_a_relative_volume_of_a_muted_player_starts_from_zero(
         self, writer: Mock, dummy_player: SlimClient, command: str, expected: int
