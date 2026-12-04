@@ -156,14 +156,7 @@ def parse_args(raw_values: list[SlimCLIScalar]) -> tuple[ArgsType, KwargsType]:
 
 
 def _reported_volume(player: SlimClient) -> int:
-    """
-    Return the volume a client is told: negative while the player is muted, as LMS does.
-
-    A client such as JiveLite decides from the sign whether its next mute press mutes or
-    unmutes.
-
-    :param player: The player to report the volume of.
-    """
+    """Return the volume to report: negative while the player is muted, as LMS does."""
     return -player.volume_level if player.muted else player.volume_level
 
 
